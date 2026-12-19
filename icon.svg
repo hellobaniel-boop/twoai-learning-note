@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="88%" cy="4%" r="90%">
+      <stop offset="0" stop-color="#2F5D44"/>
+      <stop offset="0.62" stop-color="#1E3D2E"/>
+      <stop offset="1" stop-color="#152E22"/>
+    </radialGradient>
+    <pattern id="dots" width="30" height="30" patternUnits="userSpaceOnUse">
+      <circle cx="15" cy="15" r="2.2" fill="#FCF6E8" opacity="0.08"/>
+    </pattern>
+  </defs>
+  <rect width="512" height="512" rx="110" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="110" fill="url(#dots)"/>
+
+  <!-- open book -->
+  <g>
+    <path d="M254 166 C 212 138 150 126 90 130 L 90 382 C 150 377 212 388 254 416 Z" fill="#FCF6E8"/>
+    <path d="M258 166 C 300 138 362 126 422 130 L 422 382 C 362 377 300 388 258 416 Z" fill="#F1E8D0"/>
+    <path d="M256 168 L 256 414" stroke="#1E3D2E" stroke-width="11" stroke-linecap="round"/>
+    <g stroke="#3A6B52" stroke-width="11" stroke-linecap="round" opacity="0.55">
+      <path d="M122 216 C 160 212 200 218 230 230"/>
+      <path d="M122 266 C 160 262 200 268 230 280"/>
+      <path d="M122 316 C 160 312 200 318 230 330"/>
+    </g>
+    <g stroke="#3A6B52" stroke-width="11" stroke-linecap="round" opacity="0.4">
+      <path d="M282 230 C 312 218 352 212 390 216"/>
+      <path d="M282 280 C 312 268 352 262 390 266"/>
+      <path d="M282 330 C 312 318 352 312 390 316"/>
+    </g>
+    <!-- butter bookmark ribbon -->
+    <path d="M150 132 L 188 132 L 188 236 L 169 214 L 150 236 Z" fill="#F6DA7F"/>
+  </g>
+
+  <!-- butter star sticker -->
+  <circle cx="396" cy="142" r="70" fill="#F6DA7F"/>
+  <circle cx="396" cy="142" r="70" fill="none" stroke="#1E3D2E" stroke-width="8"/>
+  <path transform="translate(396 142) scale(0.86)" d="M0 -52 L16.5 -16.5 L55.5 -12.5 L26.5 14.5 L34.5 53.5 L0 34 L-34.5 53.5 L-26.5 14.5 L-55.5 -12.5 L-16.5 -16.5 Z" fill="#1E3D2E"/>
+
+  <!-- little sage leaf sprig bottom right -->
+  <g fill="#3A6B52" opacity="0.9">
+    <ellipse cx="420" cy="438" rx="26" ry="10" transform="rotate(-32 420 438)"/>
+    <ellipse cx="446" cy="414" rx="24" ry="9" transform="rotate(-70 446 414)"/>
+  </g>
+</svg>

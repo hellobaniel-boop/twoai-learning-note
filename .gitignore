@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+test/_fixtures/
+test/_logs/
+test/__pycache__/
+screenshots/smoke-*
+screenshots/el-*
+screenshots/vp-*
+screenshots/modal-*
+screenshots/debug-*
+test/probe.py
+test/smoke.py
+test/shots.py
+test/modal_pass.py
+test/visual_pass.py
+test/font_chars.txt
