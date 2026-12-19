@@ -1,5 +1,5 @@
 /* 투아이 배움 노트 — 오프라인 껍데기 캐시 (network first + cache fallback) */
-const CACHE = 'twoai-learning-note-v1';
+const CACHE = 'twoai-learning-note-v2';
 const SHELL = [
   './',
   './index.html',

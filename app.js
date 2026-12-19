@@ -9,7 +9,7 @@
    *  1. Constants & curated data
    * ------------------------------------------------------------------ */
   const STORAGE_KEY = 'twoaiLearningNote.v1';
-  const APP_VERSION = '1.0.0';
+  const APP_VERSION = '1.1.0';
 
   const SUBJECTS = {
     math: { key: 'math', label: '수학', short: '수', color: '#1E3D2E', dot: '#1E3D2E', areas: ['연산·영역', '심화', '교과·문장제', '경시·사고력'] },
@@ -224,6 +224,7 @@
       timer: { date: null, targetSec: 600, remainingSec: 600, running: false, lastTick: null },
       stats: { maxStreak: 0 },
       bingo: { cells: Array.from({ length: 9 }, function () { return { stamp: null, readId: null }; }) },
+      mission: defaultMissionState(),
       meta: { createdAt: todayYMD(), updatedAt: todayYMD() },
     };
   }
@@ -265,7 +266,7 @@
       });
     }
     if (raw.stamps && typeof raw.stamps === 'object') {
-      s.stamps.cells = Array.isArray(raw.stamps.cells) ? raw.stamps.cells.filter(function (c) { return c && (c.type === 'day' || c.type === 'double' || c.type === 'bonus'); }) : [];
+      s.stamps.cells = Array.isArray(raw.stamps.cells) ? raw.stamps.cells.filter(function (c) { return c && (c.type === 'day' || c.type === 'double' || c.type === 'bonus' || c.type === 'mission'); }).map(function (c) { return c.type === 'mission' ? Object.assign({}, c, { date: isValidYMD(c.date) ? c.date : todayYMD(), title: typeof c.title === 'string' ? c.title : '' }) : c; }) : [];
       s.stamps.archive = Array.isArray(raw.stamps.archive) ? raw.stamps.archive : [];
       s.stamps.panelsDone = Math.max(0, Number(raw.stamps.panelsDone) || 0);
       s.stamps.rewardMemo = typeof raw.stamps.rewardMemo === 'string' ? raw.stamps.rewardMemo : '';
@@ -327,6 +328,41 @@
         if (c && typeof c === 'object') return { stamp: isValidYMD(c.stamp) ? c.stamp : null, readId: (typeof c.readId === 'string' && c.readId) ? c.readId : null };
         return { stamp: null, readId: null };
       });
+    }
+    if (raw.mission && typeof raw.mission === 'object') {
+      const rm = raw.mission;
+      s.mission.sound = rm.sound !== false;
+      s.mission.voice = rm.voice !== false;
+      if (Array.isArray(rm.missions)) {
+        s.mission.missions = rm.missions.filter(function (m) {
+          return m && typeof m === 'object' && /^\d{2}:\d{2}$/.test(String(m.time || ''));
+        }).slice(0, 30).map(function (m) {
+          const t2 = String(m.time);
+          const hh = Math.min(23, Number(t2.slice(0, 2)) || 0), mm = Math.min(59, Number(t2.slice(3, 5)) || 0);
+          return {
+            id: (typeof m.id === 'string' && m.id) ? m.id : uid('ms'),
+            time: pad2(hh) + ':' + pad2(mm),
+            title: String(m.title || '공부 미션').slice(0, 30),
+            icon: (typeof m.icon === 'string' && m.icon.trim()) ? m.icon.trim().slice(0, 4) : '🌟',
+            minutes: Math.max(1, Math.min(120, Math.round(Number(m.minutes) || 10))),
+            on: m.on !== false,
+          };
+        });
+      }
+      if (rm.done && typeof rm.done === 'object') {
+        Object.keys(rm.done).forEach(function (k) {
+          if (!isValidYMD(k) || !rm.done[k] || typeof rm.done[k] !== 'object') return;
+          const entry = {};
+          Object.keys(rm.done[k]).forEach(function (id) {
+            const v = rm.done[k][id];
+            if (v && typeof v === 'object') entry[id] = { at: String(v.at || '').slice(0, 5), title: String(v.title || '').slice(0, 30), minutes: Math.max(0, Number(v.minutes) || 0) };
+          });
+          if (Object.keys(entry).length) s.mission.done[k] = entry;
+        });
+      }
+      if (rm.lastFired && typeof rm.lastFired === 'object') {
+        Object.keys(rm.lastFired).forEach(function (id) { if (isValidYMD(rm.lastFired[id])) s.mission.lastFired[id] = rm.lastFired[id]; });
+      }
     }
     if (raw.meta) s.meta = Object.assign(s.meta, raw.meta);
     return s;
@@ -502,6 +538,9 @@
     recFilter: 'ko',
     wrongReview: 'all',
     wrongSubject: 'all',
+    missionBoard: false,
+    missionPop: null,
+    missionFocus: null,
   };
   let modal = null;
 
@@ -588,6 +627,8 @@
     renderTabbar();
     renderTabContent();
     renderModal();
+    renderMissionBoard();
+    renderMissionPop();
   }
 
   function renderHero() {
@@ -640,6 +681,7 @@
             '</div>' +
           '</div>' +
           '<div class="hero-actions">' +
+            '<button type="button" class="hero-mission-btn" data-action="open-mission-board" aria-label="거실 미션 보드 열기">📺 거실 미션</button>' +
             '<button type="button" class="hero-icon-btn" data-action="open-settings" aria-label="설정과 백업">' + ICONS.gear + '</button>' +
           '</div>' +
         '</div>' +
@@ -1310,6 +1352,7 @@
         let emoji = '⭐', dateStr = fmtShort(cell.date), note = '';
         if (cell.type === 'bonus') { emoji = '✨'; dateStr = cell.date ? fmtShort(cell.date) : '보너스'; note = '보너스'; }
         else if (cell.type === 'double') { emoji = '⚡'; note = '1+1'; }
+        else if (cell.type === 'mission') { emoji = lucky ? '🎁' : '🌟'; note = '미션'; }
         else { emoji = lucky ? '🎁' : '⭐'; note = doneCount(cell.date) + '권'; }
         cellHtml += '<div class="stamp-cell is-filled type-' + cell.type + (lucky ? ' is-lucky' : '') + '" aria-label="' + pos + '번 칸 도장 ' + escAttr(dateStr) + '">' +
           '<span class="sc-emoji">' + emoji + '</span><span class="sc-date">' + esc(dateStr) + '</span>' + (note ? '<span class="sc-note">' + esc(note) + '</span>' : '') + '</div>';
@@ -1582,6 +1625,7 @@
     else if (modal.type === 'photoView') inner = modalPhotoView();
     else if (modal.type === 'scheduleForm') inner = modalScheduleForm();
     else if (modal.type === 'bingoCell') inner = modalBingoCell();
+    else if (modal.type === 'missionForm') inner = modalMissionForm();
     else if (modal.type === 'confirm') inner = modalConfirm();
     root.innerHTML = '<div class="modal-backdrop" data-action="modal-close"></div>' +
       '<div class="modal-sheet" role="dialog" aria-modal="true" aria-label="' + escAttr(modalTitle(modal)) + '">' +
@@ -1601,6 +1645,7 @@
       case 'photoView': return '사진 보기';
       case 'scheduleForm': return '주간 학원 시간표 편집';
       case 'bingoCell': return '독서 빙고 칸';
+      case 'missionForm': return m.id ? '미션 수정' : '새 미션 추가';
       case 'confirm': return m.title || '확인';
       default: return '창';
     }
@@ -1958,12 +2003,14 @@
     const d = ensureDay(ymd);
     d.studySec = (Number(d.studySec) || 0) + spent;
     state.timer = { date: todayYMD(), targetSec: tm.targetSec, remainingSec: tm.targetSec, running: false, lastTick: null };
+    if (ui.missionFocus) ui.missionFocus = null;
     save(); renderAll();
     showToast('⏱ ' + fmtMin(spent) + ' 공부 완료! 오늘 누적 ' + fmtMin(d.studySec));
   }
   function timerReset() {
     const tm = state.timer;
     state.timer = { date: todayYMD(), targetSec: tm.targetSec || 600, remainingSec: tm.targetSec || 600, running: false, lastTick: null };
+    if (ui.missionFocus) ui.missionFocus = null;
     save(); renderAll(); showToast('타이머를 초기화했어요');
   }
   function completeTimer() {
@@ -1972,9 +2019,18 @@
     const d = ensureDay(ymd);
     d.studySec = (Number(d.studySec) || 0) + tm.targetSec;
     state.timer = { date: todayYMD(), targetSec: tm.targetSec, remainingSec: tm.targetSec, running: false, lastTick: null };
+    const focus = ui.missionFocus;
+    if (focus) focus.finished = true;
     save(); renderAll();
-    showToast('⏰ 타이머 완료! ' + Math.round(tm.targetSec / 60) + '분을 공부 시간에 더했어요');
-    confetti(18);
+    if (focus) {
+      showToast('🎉 ' + Math.round(tm.targetSec / 60) + '분 집중 완료! 이제 ⭐ 미션 클리어!를 눌러요');
+      confetti(24);
+      playChime();
+      speak('시간이 다 됐어요! 정말 집중 잘했어요. 미션 클리어를 눌러 볼까요?');
+    } else {
+      showToast('⏰ 타이머 완료! ' + Math.round(tm.targetSec / 60) + '분을 공부 시간에 더했어요');
+      confetti(18);
+    }
   }
   function tickTimer() {
     const tm = state.timer;
@@ -2168,7 +2224,7 @@
     }).catch(function () { showToast('⚠️ 파일을 읽지 못했어요'); });
   }
 
-  function resetAll() { state = defaultState(); save(); closeModal(); ui.selectedDate = todayYMD(); ui.calSel = todayYMD(); ui.calMonth = todayYMD().slice(0, 7); ui.readMonth = todayYMD().slice(0, 7); ui.readDate = null; renderAll(); showToast('🧹 모든 기록을 초기화했어요'); }
+  function resetAll() { state = defaultState(); ui.missionPop = null; ui.missionFocus = null; ui.missionBoard = false; save(); closeModal(); ui.selectedDate = todayYMD(); ui.calSel = todayYMD(); ui.calMonth = todayYMD().slice(0, 7); ui.readMonth = todayYMD().slice(0, 7); ui.readDate = null; renderAll(); showToast('🧹 모든 기록을 초기화했어요'); }
 
   /* ---------- demo data ---------- */
   function makeDemoCanvas(kind, lines) {
@@ -2277,6 +2333,530 @@
   }
 
   function loadDemo() { state = buildDemoState(); recomputeMaxStreak(); save(); closeModal(); ui.selectedDate = todayYMD(); ui.calSel = todayYMD(); ui.calMonth = todayYMD().slice(0, 7); ui.readMonth = todayYMD().slice(0, 7); ui.readDate = null; ui.tab = 'daily'; renderAll(); showToast('🎒 예시 데이터를 채웠어요 — 마음껏 둘러보세요!'); }
+
+  /* ------------------------------------------------------------------ *
+   *  14.5 거실 미션 보드 — 시간 알림 + 음성 안내 + 미션 클리어
+   * ------------------------------------------------------------------ */
+  let audioCtx = null;
+  let audioUnlocked = false;
+  const missionDebug = { chimes: 0, fanfares: 0, blips: 0, spoken: [] };
+  const MISSION_ICONS = [['🔢', '수학'], ['✏️', '국어·쓰기'], ['🔤', '영어'], ['📚', '독서'], ['🧮', '연산'], ['🎨', '미술'], ['🎵', '음악'], ['🧩', '퍼즐'], ['🌟', '기타']];
+
+  function defaultMissions() {
+    return [
+      { id: 'ms_math', time: '10:00', title: '수학 10분 미션', icon: '🔢', minutes: 10, on: true },
+      { id: 'ms_korean', time: '10:30', title: '국어 10분 미션', icon: '✏️', minutes: 10, on: true },
+      { id: 'ms_english', time: '16:00', title: '영어 리딩 미션', icon: '🔤', minutes: 15, on: true },
+      { id: 'ms_reading', time: '19:30', title: '자유독서 15분 미션', icon: '📚', minutes: 15, on: true },
+    ];
+  }
+  function defaultMissionState() {
+    return { sound: true, voice: true, missions: defaultMissions(), done: {}, lastFired: {} };
+  }
+
+  /* ---------- Web Audio 차임벨 · 팡파레 · 블립 ---------- */
+  function getAudioCtx() {
+    if (audioCtx) return audioCtx;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      audioCtx = new AC();
+    } catch (e) { audioCtx = null; }
+    return audioCtx;
+  }
+  function unlockAudio() {
+    const ctx = getAudioCtx();
+    if (ctx) {
+      try { if (ctx.state === 'suspended' && ctx.resume) ctx.resume(); } catch (e) { /* noop */ }
+      try {
+        // 아주 짧은 무음 톤 — iOS 사파리에서도 소리 잠금이 풀려요
+        const o = ctx.createOscillator(); const g = ctx.createGain();
+        g.gain.value = 0.0001; o.connect(g); g.connect(ctx.destination);
+        o.start(); o.stop(ctx.currentTime + 0.02);
+      } catch (e) { /* noop */ }
+    }
+    audioUnlocked = true;
+    if ('speechSynthesis' in window) { try { window.speechSynthesis.getVoices(); } catch (e) { /* noop */ } }
+    return audioUnlocked;
+  }
+  function playTone(freq, offset, dur, type, vol) {
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    try {
+      const t0 = ctx.currentTime + (offset || 0);
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = type || 'sine';
+      osc.frequency.setValueAtTime(freq, t0);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol || 0.18), t0 + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + (dur || 0.3));
+      osc.connect(g); g.connect(ctx.destination);
+      osc.start(t0); osc.stop(t0 + (dur || 0.3) + 0.06);
+    } catch (e) { /* noop */ }
+  }
+  function resumeAudio() {
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    try { if (ctx.state === 'suspended' && ctx.resume) ctx.resume(); } catch (e) { /* noop */ }
+  }
+  function playBlip() {
+    if (!state.mission.sound) return;
+    resumeAudio();
+    if (!getAudioCtx()) return;
+    playTone(880, 0, 0.12, 'sine', 0.11);
+    playTone(1174.66, 0.09, 0.2, 'sine', 0.11);
+    missionDebug.blips++;
+  }
+  function playChime() {
+    if (!state.mission.sound) return;
+    resumeAudio();
+    if (!getAudioCtx()) return;
+    // 학교 종소리 느낌의 차임벨 (도-미-솔-도-솔-도-미)
+    const notes = [
+      [523.25, 0.00, 0.55], [659.25, 0.20, 0.55], [783.99, 0.40, 0.6], [1046.5, 0.60, 0.9],
+      [783.99, 0.98, 0.55], [1046.5, 1.18, 0.6], [1318.5, 1.38, 1.25],
+    ];
+    notes.forEach(function (n) {
+      playTone(n[0], n[1], n[2], 'triangle', 0.19);
+      playTone(n[0] * 2, n[1], n[2] * 0.55, 'sine', 0.055);
+    });
+    missionDebug.chimes++;
+  }
+  function playFanfare() {
+    if (!state.mission.sound) return;
+    resumeAudio();
+    if (!getAudioCtx()) return;
+    // 경쾌한 팡파레: 따따따-따-따-따-쨘!
+    const notes = [
+      [523.25, 0.00, 0.16], [523.25, 0.15, 0.16], [523.25, 0.30, 0.16],
+      [659.25, 0.45, 0.2], [783.99, 0.66, 0.2], [1046.5, 0.88, 0.42],
+      [1318.5, 1.18, 0.9],
+    ];
+    notes.forEach(function (n) {
+      playTone(n[0], n[1], n[2], 'triangle', 0.2);
+      playTone(n[0] * 0.5, n[1], n[2], 'sine', 0.05);
+    });
+    [1046.5, 1318.5, 1567.98].forEach(function (f, i) { playTone(f, 1.18 + i * 0.015, 0.95, 'sine', 0.07); });
+    missionDebug.fanfares++;
+  }
+
+  /* ---------- Web Speech 음성 안내 ---------- */
+  function speak(text) {
+    if (!state.mission.voice || !text) return;
+    if (!('speechSynthesis' in window) || typeof window.SpeechSynthesisUtterance !== 'function') return;
+    try {
+      const syn = window.speechSynthesis;
+      if (syn.cancel) syn.cancel();
+      const u = new window.SpeechSynthesisUtterance(text);
+      u.lang = 'ko-KR';
+      u.rate = 0.95;
+      u.pitch = 1.08;
+      const voices = syn.getVoices ? (syn.getVoices() || []) : [];
+      const ko = voices.find ? voices.find(function (v) { return /^ko/i.test(String(v.lang || '')); }) : null;
+      if (ko) u.voice = ko;
+      syn.speak(u);
+      missionDebug.spoken.push(String(text));
+      if (missionDebug.spoken.length > 20) missionDebug.spoken.shift();
+    } catch (e) { /* noop */ }
+  }
+
+  /* ---------- 미션 목록 도우미 ---------- */
+  function sortedMissions() {
+    return state.mission.missions.slice().sort(function (a, b) {
+      if (a.time !== b.time) return a.time < b.time ? -1 : 1;
+      return String(a.title).localeCompare(String(b.title));
+    });
+  }
+  function missionById(id) { return state.mission.missions.find(function (m) { return m.id === id; }) || null; }
+  function missionDoneToday(id) { const d = state.mission.done[todayYMD()]; return !!(d && d[id]); }
+  function nextMissionInfo(now) {
+    const done = state.mission.done[todayYMD()] || {};
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    let best = null, bestDiff = Infinity;
+    sortedMissions().forEach(function (m) {
+      if (!m.on || done[m.id]) return;
+      const p = m.time.split(':').map(Number);
+      const diff = (p[0] * 60 + p[1]) - nowMin;
+      if (diff >= 0 && diff < bestDiff) { best = m; bestDiff = diff; }
+    });
+    return best ? { mission: best, diff: bestDiff } : null;
+  }
+  function nextMissionLabel(now) {
+    const done = state.mission.done[todayYMD()] || {};
+    const active = state.mission.missions.filter(function (m) { return m.on; });
+    if (!active.length) return '🔕 알림이 켜진 미션이 없어요 · 미션을 켜거나 추가해 보세요';
+    if (active.every(function (m) { return !!done[m.id]; })) return '🎉 오늘 미션을 모두 클리어했어요! 최고예요!';
+    const info = nextMissionInfo(now);
+    if (!info) return '🌙 오늘 예정된 알림은 모두 지났어요 · 남은 미션은 카드에서 직접 클리어해요';
+    const m = info.mission;
+    if (info.diff === 0) return '⏰ 지금 <b>' + esc(m.title) + '</b> 시간이에요!';
+    const h = Math.floor(info.diff / 60), mm = info.diff % 60;
+    return '⏰ 다음 미션 <b>' + esc(m.title) + '</b> · ' + esc(m.time) + '까지 ' + (h > 0 ? h + '시간 ' : '') + (mm > 0 ? mm + '분 ' : '') + '남았어요';
+  }
+
+  /* ---------- 거실 미션 보드 렌더 ---------- */
+  function renderMissionBoard() {
+    const el = document.getElementById('mission-board');
+    if (!el) return;
+    if (!ui.missionBoard) {
+      el.classList.remove('is-open'); el.setAttribute('aria-hidden', 'true'); el.innerHTML = '';
+      document.documentElement.classList.remove('mb-locked');
+      return;
+    }
+    el.classList.add('is-open'); el.setAttribute('aria-hidden', 'false');
+    document.documentElement.classList.add('mb-locked');
+
+    const now = new Date();
+    const t = todayYMD();
+    const p = state.profile;
+    const ms = state.mission;
+    const list = sortedMissions();
+    const doneToday = ms.done[t] || {};
+    const cleared = list.filter(function (m) { return !!doneToday[m.id]; }).length;
+    const activeN = list.filter(function (m) { return m.on; }).length;
+    const cellN = state.stamps.cells ? state.stamps.cells.length : 0;
+    const panelNo = (state.stamps.panelsDone || 0) + 1;
+
+    const focusHtml = ui.missionFocus ? (function () {
+      const f = ui.missionFocus;
+      return '<section class="mb-focus' + (f.finished ? ' is-finished' : '') + '" aria-label="집중 타이머">' +
+        '<div class="mb-focus-l">' +
+          '<div class="mb-focus-kicker">' + (f.finished ? '🎉 시간 완료! 정말 잘했어요' : '⏱ 지금 집중 중') + '</div>' +
+          '<div class="mb-focus-title">' + esc(f.icon) + ' ' + esc(f.title) + '</div>' +
+          '<div class="mb-focus-clock" id="mb-focus-time">' + (f.finished ? '완료!' : fmtClock(timerRemainingSec())) + '</div>' +
+          '<div class="mb-focus-sub">' + (f.finished ? '아래 ⭐ 미션 클리어! 버튼을 눌러 오늘의 미션을 마무리해요.' : f.minutes + '분 집중 타이머 · 다 하면 ⭐ 미션 클리어!를 눌러요') + '</div>' +
+        '</div>' +
+        '<div class="mb-focus-actions">' +
+          '<button type="button" class="mb-btn clear xl" data-action="mission-clear">⭐ 미션 클리어!</button>' +
+          '<button type="button" class="mb-btn ghost" data-action="mission-focus-stop">그만하기</button>' +
+        '</div>' +
+      '</section>';
+    })() : '';
+
+    const cards = list.length ? list.map(function (m) {
+      const done = doneToday[m.id];
+      return '<div class="mb-mission' + (done ? ' is-done' : '') + (m.on ? ' is-on' : ' is-off') + '">' +
+        '<div class="mb-m-ico" aria-hidden="true">' + esc(m.icon) + '</div>' +
+        '<div class="mb-m-body">' +
+          '<div class="mb-m-time">' + esc(m.time) + '</div>' +
+          '<div class="mb-m-title">' + esc(m.title) + '</div>' +
+          '<div class="mb-m-meta">' + m.minutes + '분' + (done ? ' · ' + esc(done.at) + ' 클리어 ✓' : (m.on ? ' · 알림 ON' : ' · 알림 OFF')) + '</div>' +
+        '</div>' +
+        '<div class="mb-m-actions">' +
+          (done
+            ? '<span class="mb-done-tag">✓ 클리어</span>'
+            : '<button type="button" class="mb-mini toggle' + (m.on ? ' is-on' : '') + '" data-action="mission-toggle" data-id="' + escAttr(m.id) + '" aria-pressed="' + (m.on ? 'true' : 'false') + '" aria-label="' + escAttr(m.title + ' 알림 ' + (m.on ? '끄기' : '켜기')) + '">' + (m.on ? 'ON' : 'OFF') + '</button>') +
+          '<button type="button" class="mb-mini" data-action="mission-edit" data-id="' + escAttr(m.id) + '" aria-label="' + escAttr(m.title + ' 수정') + '">✏️</button>' +
+          '<button type="button" class="mb-mini" data-action="mission-delete" data-id="' + escAttr(m.id) + '" aria-label="' + escAttr(m.title + ' 삭제') + '">🗑️</button>' +
+        '</div>' +
+      '</div>';
+    }).join('') : '<div class="mb-empty">아직 미션이 없어요.<br><b>＋ 미션 추가</b>로 오늘의 공부 미션을 만들어 보세요.</div>';
+
+    const unlockHtml = (!audioUnlocked && ms.sound)
+      ? '<button type="button" class="mb-unlock" data-action="mission-unlock">🔈 소리 켜기 — 처음 한 번만 눌러 주세요</button>'
+      : '';
+
+    el.innerHTML = '<div class="mb-inner">' +
+      '<header class="mb-top">' +
+        '<div class="mb-brand">' +
+          '<span class="mb-logo" aria-hidden="true">📺</span>' +
+          '<div class="mb-brand-txt">' +
+            '<div class="mb-title display">거실 미션 보드</div>' +
+            '<div class="mb-sub">' + esc(p.childName || '우리 아이') + ' · ' + esc(fmtDate(t)) + '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="mb-top-btns">' +
+          '<button type="button" class="mb-pill-btn' + (ms.sound ? ' is-on' : '') + '" data-action="mission-toggle-sound" aria-pressed="' + (ms.sound ? 'true' : 'false') + '">' + (ms.sound ? '🔊 소리 켜짐' : '🔇 소리 꺼짐') + '</button>' +
+          '<button type="button" class="mb-pill-btn' + (ms.voice ? ' is-on' : '') + '" data-action="mission-toggle-voice" aria-pressed="' + (ms.voice ? 'true' : 'false') + '">' + (ms.voice ? '🗣️ 음성 켜짐' : '🤫 음성 꺼짐') + '</button>' +
+          '<button type="button" class="mb-close" data-action="close-mission-board" aria-label="거실 미션 보드 닫기">✕ 닫기</button>' +
+        '</div>' +
+      '</header>' +
+      unlockHtml +
+      focusHtml +
+      '<section class="mb-clock-card" aria-label="현재 시각">' +
+        '<div class="mb-clock-row"><span class="mb-clock" id="mb-clock">' + pad2(now.getHours()) + ':' + pad2(now.getMinutes()) + '</span><span class="mb-seconds" id="mb-seconds">' + pad2(now.getSeconds()) + '</span></div>' +
+        '<div class="mb-next" id="mb-next">' + nextMissionLabel(now) + '</div>' +
+      '</section>' +
+      '<section class="mb-missions" aria-label="오늘의 공부 미션">' +
+        '<div class="mb-sec-head">' +
+          '<div class="mb-sec-title">🌿 오늘의 공부 미션</div>' +
+          '<div class="mb-sec-count">⭐ 오늘 클리어 <b>' + cleared + '</b> / ' + list.length + ' · 알림 ' + activeN + '개 ON</div>' +
+        '</div>' +
+        '<div class="mb-list">' + cards + '</div>' +
+        '<div class="mb-add-row">' +
+          '<button type="button" class="mb-btn add" data-action="mission-add">＋ 미션 추가</button>' +
+          '<button type="button" class="mb-btn test" data-action="mission-test">🔔 미션 테스트</button>' +
+        '</div>' +
+      '</section>' +
+      '<section class="mb-stars" aria-label="성실상 진행도">' +
+        '<div class="mb-stars-head"><span>🌟 별·성실상 진행도</span><span><b>' + cellN + '</b> / 20 · ' + panelNo + '번째 성실상판</span></div>' +
+        '<div class="mb-star-bar" role="progressbar" aria-valuemin="0" aria-valuemax="20" aria-valuenow="' + cellN + '"><i style="width:' + Math.round((cellN / 20) * 100) + '%"></i></div>' +
+        '<div class="mb-stars-note">미션을 클리어하면 성실상 도장이 하나 찍혀요 · 지금까지 총 ' + totalStamps() + '개 🌟</div>' +
+      '</section>' +
+      '<div class="mb-tip">💡 태블릿을 거실에 세워 두세요. 정해진 시각이 되면 차임벨과 목소리로 알려 주고, 아이가 직접 <b>👋 알았어요!</b> · <b>⭐ 미션 클리어!</b>를 눌러요.</div>' +
+    '</div>';
+  }
+
+  /* ---------- 미션 팝업 렌더 ---------- */
+  function renderMissionPop() {
+    const root = document.getElementById('mission-pop-root');
+    if (!root) return;
+    const pop = ui.missionPop;
+    if (!pop) { root.classList.remove('is-open'); root.innerHTML = ''; return; }
+    root.classList.add('is-open');
+    root.innerHTML = '<div class="mp-backdrop"></div>' +
+      '<div class="mp-card" role="alertdialog" aria-modal="true" aria-label="' + escAttr(pop.title + ' 미션 알림') + '">' +
+        '<div class="mp-spark" aria-hidden="true"><span>✨</span><span>⭐</span><span>✨</span></div>' +
+        '<div class="mp-time">⏰ ' + esc(pop.time) + '</div>' +
+        '<div class="mp-ico" aria-hidden="true">' + esc(pop.icon) + '</div>' +
+        '<div class="mp-title display">' + esc(pop.title) + '</div>' +
+        '<div class="mp-line">공부 시작할 시간이에요!<br>오늘의 미션을 확인해 볼까요?</div>' +
+        (pop.sample ? '<div class="mp-test-tag">🔔 미션 테스트</div>' : '') +
+        '<div class="mp-actions">' +
+          '<button type="button" class="mp-btn ok" data-action="mission-ack">👋 알았어요!</button>' +
+          '<button type="button" class="mp-btn clear" data-action="mission-clear">⭐ 미션 클리어!</button>' +
+        '</div>' +
+      '</div>';
+  }
+
+  /* ---------- 실시간 시계 · 알림 체크 ---------- */
+  function tickMission() {
+    checkMissionAlerts();
+    if (!ui.missionBoard) return;
+    const now = new Date();
+    const c = document.getElementById('mb-clock');
+    if (c) c.textContent = pad2(now.getHours()) + ':' + pad2(now.getMinutes());
+    const sec = document.getElementById('mb-seconds');
+    if (sec) sec.textContent = pad2(now.getSeconds());
+    const ft = document.getElementById('mb-focus-time');
+    if (ft && ui.missionFocus) ft.textContent = ui.missionFocus.finished ? '완료!' : fmtClock(timerRemainingSec());
+    const nx = document.getElementById('mb-next');
+    if (nx) nx.innerHTML = nextMissionLabel(now);
+  }
+
+  function checkMissionAlerts() {
+    const ms = state.mission;
+    if (!ms || !Array.isArray(ms.missions) || !ms.missions.length) return;
+    const now = new Date();
+    const hhmm = pad2(now.getHours()) + ':' + pad2(now.getMinutes());
+    const t = todayYMD();
+    const doneToday = ms.done[t] || {};
+    let due = null;
+    ms.missions.forEach(function (m) {
+      if (!m.on || m.time !== hhmm) return;
+      if (doneToday[m.id]) return;
+      if (ms.lastFired[m.id] === t) return;
+      if (!due) due = m;
+      ms.lastFired[m.id] = t;
+    });
+    if (!due) return;
+    save();
+    fireMissionAlert(due, false);
+  }
+
+  function fireMissionAlert(m, isTest) {
+    const now = new Date();
+    const time = (m && m.time) ? m.time : (pad2(now.getHours()) + ':' + pad2(now.getMinutes()));
+    ui.missionPop = {
+      id: (m && m.id) ? m.id : null,
+      title: (m && m.title) ? m.title : '수학 10분 미션',
+      icon: (m && m.icon) ? m.icon : '🌟',
+      minutes: (m && m.minutes) ? m.minutes : 10,
+      time: time,
+      sample: !(m && m.id),
+      test: !!isTest,
+    };
+    playChime();
+    speak('공부 시작할 시간이에요! 오늘의 미션을 확인해 볼까요? ' + (m && m.title ? m.title + ' 시작해요!' : ''));
+    try { if (navigator.vibrate) navigator.vibrate([180, 90, 180]); } catch (e) { /* noop */ }
+    renderMissionPop();
+  }
+
+  /* ---------- 보드 · 팝업 열고 닫기 ---------- */
+  function openMissionBoard() {
+    ui.missionBoard = true;
+    renderAll();
+    try { window.scrollTo(0, 0); } catch (e) { /* noop */ }
+    showToast('📺 거실 미션 보드를 열었어요');
+  }
+  function closeMissionBoard() {
+    ui.missionBoard = false;
+    renderAll();
+  }
+
+  /* ---------- 소리 · 음성 ---------- */
+  function toggleMissionSound() {
+    state.mission.sound = !state.mission.sound;
+    save();
+    if (state.mission.sound) { unlockAudio(); playBlip(); }
+    renderMissionBoard();
+    showToast(state.mission.sound ? '🔊 소리를 켰어요' : '🔇 소리를 껐어요 (팝업은 그대로 떠요)');
+  }
+  function toggleMissionVoice() {
+    state.mission.voice = !state.mission.voice;
+    save();
+    if (state.mission.voice) speak('음성 안내를 켰어요');
+    renderMissionBoard();
+    showToast(state.mission.voice ? '🗣️ 음성 안내를 켰어요' : '🤫 음성 안내를 껐어요');
+  }
+
+  /* ---------- 미션 추가 · 수정 · 삭제 · ON/OFF ---------- */
+  function openMissionForm(id) {
+    const m = id ? missionById(id) : null;
+    const d = m
+      ? { time: m.time, title: m.title, icon: m.icon, minutes: m.minutes, on: m.on }
+      : { time: '15:00', title: '', icon: '🌟', minutes: 10, on: true };
+    openModal({ type: 'missionForm', id: m ? m.id : null, draft: d });
+  }
+  function saveMissionForm() {
+    if (!modal || modal.type !== 'missionForm') return;
+    const titleEl = document.getElementById('mission-form-title');
+    const timeEl = document.getElementById('mission-form-time');
+    const minEl = document.getElementById('mission-form-minutes');
+    const iconEl = document.getElementById('mission-form-icon');
+    const onEl = document.getElementById('mission-form-on');
+    const time = String(timeEl ? timeEl.value : '').slice(0, 5);
+    if (!/^\d{2}:\d{2}$/.test(time)) { showToast('알림 시각을 정해 주세요'); if (timeEl) timeEl.focus(); return; }
+    const title = String(titleEl ? titleEl.value : '').trim().slice(0, 30) || '공부 미션';
+    const minutes = Math.max(1, Math.min(120, Math.round(Number(minEl ? minEl.value : 10) || 10)));
+    const icon = (iconEl && iconEl.value) ? iconEl.value : '🌟';
+    const on = !!(onEl && onEl.checked);
+    const ms = state.mission;
+    if (modal.id) {
+      const m = missionById(modal.id);
+      if (m) {
+        m.time = time; m.title = title; m.minutes = minutes; m.icon = icon; m.on = on;
+        if (ms.lastFired[m.id]) delete ms.lastFired[m.id];
+      }
+      showToast('⏰ 미션을 수정했어요');
+    } else {
+      ms.missions.push({ id: uid('ms'), time: time, title: title, icon: icon, minutes: minutes, on: on });
+      showToast('⏰ 새 미션을 추가했어요');
+    }
+    save(); closeModal(); renderMissionBoard();
+  }
+  function askDeleteMission(id) {
+    const m = missionById(id);
+    if (!m) return;
+    openModal({ type: 'confirm', title: '미션 삭제', message: '<b>' + esc(m.title) + '</b> (' + esc(m.time) + ') 미션을 삭제할까요?<br>오늘 클리어한 기록과 성실상 도장은 그대로 남아요.', confirmLabel: '삭제', danger: true, confirmAction: 'delete-mission-now', confirmPayload: id });
+  }
+  function deleteMissionNow(id) {
+    state.mission.missions = state.mission.missions.filter(function (m) { return m.id !== id; });
+    if (state.mission.lastFired) delete state.mission.lastFired[id];
+    save(); closeModal(); renderMissionBoard();
+    showToast('🗑️ 미션을 삭제했어요');
+  }
+  function toggleMissionOn(id) {
+    const m = missionById(id);
+    if (!m) return;
+    m.on = !m.on;
+    save(); renderMissionBoard();
+    showToast(m.on ? '⏰ ' + m.title + ' 알림을 켰어요' : '🔕 ' + m.title + ' 알림을 껐어요');
+  }
+
+  /* ---------- 미션 테스트 · 알았어요 · 미션 클리어 ---------- */
+  function missionTest() {
+    unlockAudio();
+    const done = state.mission.done[todayYMD()] || {};
+    const list = sortedMissions();
+    const pick = list.find(function (m) { return m.on && !done[m.id]; })
+      || list.find(function (m) { return !done[m.id]; })
+      || null;
+    fireMissionAlert(pick, true);
+  }
+  function settleFocusTimer() {
+    const f = ui.missionFocus;
+    const tm = state.timer;
+    if (!f || !tm) return 0;
+    let spent = 0;
+    if (!f.finished) {
+      spent = timerElapsedSec();
+      if (spent >= 1) {
+        const d = ensureDay(todayYMD());
+        d.studySec = (Number(d.studySec) || 0) + spent;
+      }
+    }
+    state.timer = { date: todayYMD(), targetSec: tm.targetSec || 600, remainingSec: tm.targetSec || 600, running: false, lastTick: null };
+    return spent;
+  }
+  function missionAck() {
+    const pop = ui.missionPop;
+    if (!pop) return;
+    ui.missionPop = null; renderMissionPop();
+    if (ui.missionFocus) { settleFocusTimer(); ui.missionFocus = null; }
+    ui.missionBoard = true;
+    const mins = Math.max(1, Math.round(Number(pop.minutes) || 10));
+    state.timer = { date: todayYMD(), targetSec: mins * 60, remainingSec: mins * 60, running: true, lastTick: Date.now() };
+    ui.missionFocus = { id: pop.id || null, title: pop.title, icon: pop.icon, minutes: mins, finished: false, sample: !!pop.sample, startedAt: Date.now() };
+    ui.selectedDate = todayYMD();
+    save();
+    renderAll();
+    playBlip();
+    showToast('⏱ ' + mins + '분 집중 타이머 시작! 다 하면 ⭐ 미션 클리어!를 눌러요');
+  }
+  function missionFocusStop() {
+    if (!ui.missionFocus) return;
+    const spent = settleFocusTimer();
+    ui.missionFocus = null;
+    save(); renderMissionBoard();
+    showToast(spent >= 1 ? '⏹ 집중을 멈췄어요 · ' + fmtMin(spent) + '을 오늘 공부 시간에 담았어요' : '⏹ 집중 타이머를 닫았어요');
+  }
+  function missionClear() {
+    const pop = ui.missionPop;
+    const f = ui.missionFocus;
+    const src = pop
+      ? { id: pop.id || null, title: pop.title, icon: pop.icon, minutes: pop.minutes, sample: !!pop.sample }
+      : (f ? { id: f.id || null, title: f.title, icon: f.icon, minutes: f.minutes, sample: !!f.sample } : null);
+    if (!src) return;
+    const t = todayYMD();
+    const now = new Date();
+    const at = pad2(now.getHours()) + ':' + pad2(now.getMinutes());
+    if (pop) { ui.missionPop = null; renderMissionPop(); }
+    if (f) { settleFocusTimer(); ui.missionFocus = null; }
+    if (!src.id) {
+      // 남은 미션이 없을 때의 테스트 클리어 — 기록에는 담지 않아요
+      playFanfare(); confetti(40);
+      speak('미션 클리어! 정말 잘했어요! 최고예요!');
+      renderMissionBoard();
+      showToast('⭐ 미션 클리어! 정말 잘했어요! (테스트라 기록에는 담지 않았어요)');
+      return;
+    }
+    const ms = state.mission;
+    if (!ms.done[t]) ms.done[t] = {};
+    if (ms.done[t][src.id]) {
+      renderMissionBoard();
+      showToast('이미 오늘 클리어한 미션이에요 ✓');
+      return;
+    }
+    ms.done[t][src.id] = { at: at, title: src.title, minutes: Math.round(Number(src.minutes) || 0) };
+    ms.lastFired[src.id] = t;
+    addStampCell({ type: 'mission', date: t, missionId: src.id, title: src.title }, true);
+    save();
+    playFanfare(); confetti(44);
+    speak('미션 클리어! 정말 잘했어요! 최고예요!');
+    renderAll();
+    showToast('⭐ 미션 클리어! 성실상 도장 +1 🌟');
+  }
+  function modalMissionForm() {
+    const d = modal.draft || {};
+    const icons = MISSION_ICONS.slice();
+    if (d.icon && !icons.some(function (x) { return x[0] === d.icon; })) icons.push([d.icon, '직접 고른 아이콘']);
+    const iconOpts = icons.map(function (x) {
+      return '<option value="' + escAttr(x[0]) + '"' + (d.icon === x[0] ? ' selected' : '') + '>' + esc(x[0]) + ' ' + esc(x[1]) + '</option>';
+    }).join('');
+    return modalHead('⏰', modal.id ? '미션 수정' : '새 미션 추가', '정한 시각이 되면 차임벨과 음성으로 알려 주고, 아이가 누르는 미션 팝업이 떠요.') +
+      '<div class="modal-body">' +
+        '<div class="field"><label for="mission-form-title">미션 이름</label><input class="input" id="mission-form-title" maxlength="30" placeholder="예: 수학 10분 미션" value="' + escAttr(d.title || '') + '"></div>' +
+        '<div class="field-row">' +
+          '<div class="field"><label for="mission-form-time">알림 시각</label><input class="input" id="mission-form-time" type="time" value="' + escAttr(d.time || '15:00') + '" step="60"></div>' +
+          '<div class="field"><label for="mission-form-minutes">집중 시간(분)</label><input class="input" id="mission-form-minutes" type="number" inputmode="numeric" min="1" max="120" value="' + escAttr(d.minutes || 10) + '"></div>' +
+        '</div>' +
+        '<div class="field"><label for="mission-form-icon">아이콘</label><select class="select" id="mission-form-icon">' + iconOpts + '</select></div>' +
+        '<label class="mb-check" for="mission-form-on"><input type="checkbox" id="mission-form-on"' + (d.on !== false ? ' checked' : '') + '><span>이 미션 알림 켜기 (ON)</span></label>' +
+      '</div>' +
+      '<div class="modal-actions"><button type="button" class="btn ghost" data-action="modal-close">취소</button><button type="button" class="btn primary" data-action="save-mission">저장</button></div>';
+  }
 
   /* ------------------------------------------------------------------ *
    *  15. Event delegation
@@ -2441,6 +3021,22 @@
         save(); closeModal(); renderAll(); showToast('오답을 삭제했어요'); break;
       }
 
+      /* living-room mission board */
+      case 'open-mission-board': openMissionBoard(); break;
+      case 'close-mission-board': closeMissionBoard(); break;
+      case 'mission-unlock': unlockAudio(); playBlip(); speak('소리를 켰어요! 이제 미션 시간을 알려 줄게요.'); renderMissionBoard(); showToast('🔊 소리와 음성 안내를 켰어요'); break;
+      case 'mission-toggle-sound': toggleMissionSound(); break;
+      case 'mission-toggle-voice': toggleMissionVoice(); break;
+      case 'mission-add': openMissionForm(null); break;
+      case 'mission-edit': openMissionForm(id); break;
+      case 'mission-delete': askDeleteMission(id); break;
+      case 'mission-toggle': toggleMissionOn(id); break;
+      case 'save-mission': saveMissionForm(); break;
+      case 'mission-test': missionTest(); break;
+      case 'mission-ack': missionAck(); break;
+      case 'mission-clear': missionClear(); break;
+      case 'mission-focus-stop': missionFocusStop(); break;
+
       /* profile / dday / schedule */
       case 'open-profile': {
         const p = state.profile;
@@ -2525,6 +3121,7 @@
         else if (a === 'delete-book-now') deleteBookNow(p);
         else if (a === 'delete-reading-now') { state.reading = state.reading.filter(function (r) { return r.id !== p; }); save(); closeModal(); renderAll(); showToast('독서 기록을 삭제했어요'); }
         else if (a === 'delete-wrong-now') { state.wrong = state.wrong.filter(function (w) { return w.id !== p; }); save(); closeModal(); renderAll(); showToast('오답을 삭제했어요'); }
+        else if (a === 'delete-mission-now') deleteMissionNow(p);
         break;
       }
       case 'modal-close': closeModal(); break;
@@ -2534,6 +3131,9 @@
 
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && modal) { closeModal(); return; }
+    if (e.key === 'Escape' && !modal && ui.missionPop) { ui.missionPop = null; renderMissionPop(); return; }
+    if (e.key === 'Escape' && !modal && ui.missionBoard) { closeMissionBoard(); return; }
+    if (e.key === 'Enter' && e.target && e.target.id && e.target.id.indexOf('mission-form-') === 0 && e.target.tagName !== 'BUTTON') { e.preventDefault(); saveMissionForm(); return; }
     if (e.key === 'Enter' || e.key === ' ') {
       const tile = e.target.closest && e.target.closest('.term-tile[role="button"]');
       if (tile && e.target === tile) { e.preventDefault(); tile.click(); return; }
@@ -2645,6 +3245,7 @@
   recomputeMaxStreak();
   renderAll();
   setInterval(tickTimer, 250);
+  setInterval(tickMission, 500);
 
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
@@ -2656,7 +3257,10 @@
   window.__twoaiNote = {
     version: APP_VERSION,
     getState: function () { return JSON.parse(JSON.stringify(state)); },
-    getUi: function () { return Object.assign({}, ui); },
+    getUi: function () { return JSON.parse(JSON.stringify(ui)); },
     hasModal: function () { return !!modal; },
+    getMissionDebug: function () {
+      return { audioUnlocked: audioUnlocked, audioState: audioCtx ? audioCtx.state : null, chimes: missionDebug.chimes, fanfares: missionDebug.fanfares, blips: missionDebug.blips, spoken: missionDebug.spoken.slice() };
+    },
   };
 })();
